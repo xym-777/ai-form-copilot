@@ -2,6 +2,8 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { AGENT_TOOLS, executeTool } from "./tools.js";
+import { addKnowledgeDocument, listKnowledgeChunks, searchKnowledge } from "./rag.js";
+import { runWorkflowDAG } from "./workflow.js";
 
 const app = express();
 app.use(cors());
@@ -11,12 +13,13 @@ const PORT = process.env.PORT || 3001;
 const BASE_URL = (process.env.DASHSCOPE_BASE_URL || "https://dashscope.aliyuncs.com/compatible-mode/v1").replace(/\/$/, "");
 const MODEL = process.env.DASHSCOPE_MODEL || "qwen-plus";
 
-const SYSTEM_PROMPT = `你是面向企业 B 端业务（OA 审批、ERP 采购、旅游 OMS 询报价）的 AI 智能表单与工作流 Copilot。
+const SYSTEM_PROMPT = `你是面向企业 B 端业务（OA 审批、ERP 采购、旅游 OMS 询报价）的 AI 智能表单与 Agent 工作流 Copilot。
 你的核心职责：
-1. 理解用户自然语言需求，优先调用 search_materials 或 get_approval_template 查询真实物料数据或审批流节点。
-2. 当需要生成或修改表单时，必须调用 render_business_form 工具输出结构化 JSON Schema（字段清晰，明细表使用 type: "table"，金额小计列设置 computed: "subtotal" 并指定 unitPriceField 和 quantityField）。
-3. 如果用户提供了当前表单 Schema（currentSchema），请在保留原有合理字段的基础上做增量修改后再调用 render_business_form。
-4. 用简洁清晰的 Markdown 向用户说明表单结构、联动规则和审批流节点。`;
+1. 优先调用 search_knowledge_base 检索企业内部制度与审批规范，并在回答中使用 [1]、[2] 引用编号标注依据。
+2. 结合业务需要调用 search_materials 或 get_approval_template 查询真实物料数据或审批流节点。
+3. 当需要生成或修改表单时，必须调用 render_business_form 工具输出结构化 JSON Schema（明细表使用 type: "table"，金额小计列设置 computed: "subtotal" 并指定 unitPriceField 和 quantityField）。
+4. 如果用户提供了当前表单 Schema（currentSchema），请在保留原有合理字段的基础上做增量修改后再调用 render_business_form。
+5. 用简洁清晰的 Markdown 向用户说明表单结构、制度依据 [1][2] 和审批流节点。`;
 
 function sendSSE(res, event, data) {
   if (res.writableEnded) return;
@@ -28,23 +31,55 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function runDemoStream(res, messages, signal) {
+async function runDemoStream(res, messages, signal, approvalDecision) {
+  if (approvalDecision) {
+    sendSSE(res, "thinking", { text: approvalDecision.approved ? "已收到人工批准，继续挂载财务复核节点并渲染表单..." : "用户已拒绝高额审批挂载，保留基础审批流..." });
+    await sleep(350);
+    if (signal.aborted) return;
+    if (approvalDecision.pendingSchema) {
+      const finalSchema = { ...approvalDecision.pendingSchema };
+      if (!approvalDecision.approved && Array.isArray(finalSchema.approvalNodes)) {
+        finalSchema.approvalNodes = finalSchema.approvalNodes.filter((n) => n.id !== "finance_confirm");
+      }
+      sendSSE(res, "form_schema", { schema: finalSchema });
+    }
+    const msg = approvalDecision.approved
+      ? "已通过人工确认，正式为您激活 **4 级采购审批流（含财务复核）** 并同步右侧表单。"
+      : "已按您的选择跳过财务复核节点，仅保留部门与采购审批流。";
+    for (const ch of msg) {
+      if (signal.aborted) return;
+      sendSSE(res, "delta", { content: ch });
+      await sleep(14);
+    }
+    sendSSE(res, "done", {});
+    return;
+  }
+
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
   const isModify = lastUserMsg.includes("备注") || lastUserMsg.includes("必填") || lastUserMsg.includes("修改");
 
-  sendSSE(res, "thinking", { text: "正在解析业务需求，规划表单字段与审批流..." });
-  await sleep(500);
+  sendSSE(res, "thinking", { text: "正在检索企业制度知识库并规划工具调用..." });
+  await sleep(420);
   if (signal.aborted) return;
 
   if (!isModify) {
+    sendSSE(res, "tool_call", { id: "demo_rag", name: "search_knowledge_base", arguments: { query: lastUserMsg } });
+    await sleep(380);
+    if (signal.aborted) return;
+    const ragHits = searchKnowledge(lastUserMsg || "采购 5000 财务复核", 3);
+    if (ragHits.length > 0) {
+      sendSSE(res, "citations", { citations: ragHits });
+    }
+    sendSSE(res, "tool_result", { id: "demo_rag", name: "search_knowledge_base", result: { total: ragHits.length, citations: ragHits } });
+
     sendSSE(res, "tool_call", { id: "demo_t1", name: "search_materials", arguments: { keyword: "办公" } });
-    await sleep(500);
+    await sleep(400);
     if (signal.aborted) return;
     const matRes = executeTool("search_materials", { keyword: "办公" });
     sendSSE(res, "tool_result", { id: "demo_t1", name: "search_materials", result: matRes });
 
     sendSSE(res, "tool_call", { id: "demo_t2", name: "get_approval_template", arguments: { scene: "procurement" } });
-    await sleep(450);
+    await sleep(350);
     if (signal.aborted) return;
     const tplRes = executeTool("get_approval_template", { scene: "procurement" });
     sendSSE(res, "tool_result", { id: "demo_t2", name: "get_approval_template", result: tplRes });
@@ -52,7 +87,7 @@ async function runDemoStream(res, messages, signal) {
 
   const demoSchema = {
     title: "办公用品与 IT 设备采购申请单",
-    description: "由 Agent 自动匹配企业物料库与采购审批流模板生成，支持明细自动汇总金额。",
+    description: "已关联企业采购管理办法 [1][2]，支持明细自动汇总与超额审批协同确认。",
     fields: [
       { key: "applicant", label: "申请人", type: "input", required: true, placeholder: "请输入申请人姓名", defaultValue: "薛瑜曼" },
       {
@@ -98,20 +133,37 @@ async function runDemoStream(res, messages, signal) {
     ],
   };
 
+  if (!isModify && (lastUserMsg.includes("采购") || lastUserMsg.includes("5000"))) {
+    const replyText = "已检索《企业采购与预算审批管理办法》[1]，单笔超 5000 元需追加财务部复核 [2]。\n\n检测到当前包含高额采购审批节点，请先在下方确认是否挂载财务复核流程：";
+    for (const ch of replyText) {
+      if (signal.aborted) return;
+      sendSSE(res, "delta", { content: ch });
+      await sleep(14);
+    }
+    sendSSE(res, "human_confirm", {
+      confirmId: `hc_${Date.now()}`,
+      title: "Human-in-the-Loop：高额采购审批确认",
+      summary: "依据制度 [2]，将为您挂载「财务复核（超5000元）」审批节点并渲染采购表单，是否确认？",
+      pendingSchema: demoSchema,
+    });
+    sendSSE(res, "done", {});
+    return;
+  }
+
   sendSSE(res, "tool_call", { id: "demo_t3", name: "render_business_form", arguments: { title: demoSchema.title } });
-  await sleep(350);
+  await sleep(300);
   if (signal.aborted) return;
   sendSSE(res, "form_schema", { schema: demoSchema });
   sendSSE(res, "tool_result", { id: "demo_t3", name: "render_business_form", result: { status: "rendered" } });
 
   const replyText = isModify
-    ? "已根据你的要求完成表单增量更新：\n\n1. 新增了 **采购补充说明** 多行文本字段。\n2. 保留原有物料明细表与 `Decimal.js` 自动汇总逻辑。\n\n你可以在右侧直接预览并测试校验。"
-    : "已为你查询企业物料主数据并匹配 **采购审批流模板**，在右侧工作台实时生成了 **《办公用品与 IT 设备采购申请单》**：\n\n- **基础信息**：包含申请人、部门下拉与期望交付日期。\n- **动态明细表**：支持增删行与 `单价 × 数量` 实时高精度汇总。\n- **审批流预览**：已自动挂载 4 级采购审批节点。\n\n你可以继续对我说：`“加一个备注栏”` 来体验对话式增量修改。";
+    ? "已完成表单增量更新，新增 **采购补充说明** 字段并保留原有 `Decimal.js` 自动汇总逻辑。"
+    : "已生成 **《办公用品与 IT 设备采购申请单》** [1][2]。";
 
   for (const ch of replyText) {
     if (signal.aborted) return;
     sendSSE(res, "delta", { content: ch });
-    await sleep(16);
+    await sleep(14);
   }
   sendSSE(res, "done", {});
 }
@@ -203,6 +255,88 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, hasApiKey: Boolean(process.env.DASHSCOPE_API_KEY), model: MODEL });
 });
 
+// RAG Knowledge Base APIs
+app.get("/api/knowledge", (_req, res) => {
+  res.json({ chunks: listKnowledgeChunks() });
+});
+
+app.post("/api/knowledge/upload", (req, res) => {
+  const { title, content } = req.body || {};
+  if (!content || !String(content).trim()) {
+    return res.status(400).json({ error: "文档内容不能为空" });
+  }
+  const newChunks = addKnowledgeDocument(title, content);
+  res.json({ ok: true, added: newChunks.length, chunks: listKnowledgeChunks() });
+});
+
+app.post("/api/knowledge/search", (req, res) => {
+  const { query = "" } = req.body || {};
+  res.json({ hits: searchKnowledge(query, 4) });
+});
+
+// DAG Workflow SSE Execution API
+app.post("/api/workflow/run", async (req, res) => {
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  const { nodes = [], edges = [], input = "", mode = "live" } = req.body || {};
+
+  try {
+    await runWorkflowDAG({
+      nodes,
+      edges,
+      input,
+      mode: mode === "live" && process.env.DASHSCOPE_API_KEY ? "live" : "demo",
+      sendSSE: (ev, data) => sendSSE(res, ev, data),
+      signal: controller.signal,
+      callLLM: async (promptText) => {
+        let formSchema = null;
+        let fullText = "";
+        const conv = [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: promptText },
+        ];
+        for (let r = 0; r < 2; r++) {
+          const { assistantText, toolCalls } = await callDashScopeStream(conv, controller.signal, (chunk) => {
+            fullText += chunk;
+            sendSSE(res, "delta", { content: chunk });
+          });
+          if (toolCalls.length === 0) break;
+          conv.push({ role: "assistant", content: assistantText || null, tool_calls: toolCalls });
+          for (const tc of toolCalls) {
+            let args = {};
+            try {
+              args = JSON.parse(tc.function.arguments || "{}");
+            } catch {
+              args = {};
+            }
+            if (tc.function.name === "render_business_form" && args.fields) {
+              formSchema = args;
+            }
+            const result = executeTool(tc.function.name, args);
+            conv.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(result) });
+          }
+        }
+        return { text: fullText, formSchema };
+      },
+    });
+    sendSSE(res, "workflow_done", {});
+    res.end();
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      sendSSE(res, "error", { message: err.message || "工作流执行失败" });
+    }
+    res.end();
+  }
+});
+
+// Chat Copilot SSE API (supports Human-in-the-Loop & RAG Citations)
 app.post("/api/chat", async (req, res) => {
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -215,11 +349,11 @@ app.post("/api/chat", async (req, res) => {
     }
   });
 
-  const { messages = [], currentSchema = null, mode = "live" } = req.body || {};
+  const { messages = [], currentSchema = null, mode = "live", approvalDecision = null } = req.body || {};
 
   try {
-    if (mode === "demo" || !process.env.DASHSCOPE_API_KEY) {
-      await runDemoStream(res, messages, controller.signal);
+    if (mode === "demo" || !process.env.DASHSCOPE_API_KEY || approvalDecision) {
+      await runDemoStream(res, messages, controller.signal, approvalDecision);
       return res.end();
     }
 
@@ -234,7 +368,8 @@ app.post("/api/chat", async (req, res) => {
 
     sendSSE(res, "thinking", { text: "Agent 正在分析意图并规划工具调用..." });
 
-    // Multi-turn Agent Tool Calling loop (max 4 rounds)
+    let pendingHumanConfirm = null;
+
     for (let round = 0; round < 4; round++) {
       if (controller.signal.aborted) break;
 
@@ -264,11 +399,26 @@ app.post("/api/chat", async (req, res) => {
 
         sendSSE(res, "tool_call", { id: tc.id, name: tc.function.name, arguments: args });
 
-        if (tc.function.name === "render_business_form" && args.fields) {
-          sendSSE(res, "form_schema", { schema: args });
+        const result = executeTool(tc.function.name, args);
+
+        if (tc.function.name === "search_knowledge_base" && Array.isArray(result.citations) && result.citations.length > 0) {
+          sendSSE(res, "citations", { citations: result.citations });
         }
 
-        const result = executeTool(tc.function.name, args);
+        if (tc.function.name === "render_business_form" && args.fields) {
+          const hasFinanceNode = Array.isArray(args.approvalNodes) && args.approvalNodes.some((n) => n.label?.includes("财务"));
+          if (hasFinanceNode && !currentSchema) {
+            pendingHumanConfirm = {
+              confirmId: `hc_${Date.now()}`,
+              title: "Human-in-the-Loop：高额财务复核节点确认",
+              summary: `检测到表单「${args.title}」包含财务复核审批节点，是否确认挂载并渲染至工作台？`,
+              pendingSchema: args,
+            };
+          } else {
+            sendSSE(res, "form_schema", { schema: args });
+          }
+        }
+
         sendSSE(res, "tool_result", { id: tc.id, name: tc.function.name, result });
 
         conversation.push({
@@ -277,6 +427,10 @@ app.post("/api/chat", async (req, res) => {
           content: JSON.stringify(result),
         });
       }
+    }
+
+    if (pendingHumanConfirm) {
+      sendSSE(res, "human_confirm", pendingHumanConfirm);
     }
 
     sendSSE(res, "done", {});

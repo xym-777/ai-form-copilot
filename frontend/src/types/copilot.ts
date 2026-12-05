@@ -47,11 +47,52 @@ export interface AgentStep {
   status: "running" | "done";
 }
 
+export interface CitationItem {
+  id: string;
+  docId: string;
+  docTitle: string;
+  index: number;
+  citationIndex: number;
+  content: string;
+  score: number;
+}
+
+export interface HumanConfirmPayload {
+  confirmId: string;
+  title: string;
+  summary: string;
+  pendingSchema?: FormSchema;
+  status?: "pending" | "approved" | "rejected";
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   steps?: AgentStep[];
+  citations?: CitationItem[];
+  humanConfirm?: HumanConfirmPayload;
   isStreaming?: boolean;
   error?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: ChatMessage[];
+  schema: FormSchema | null;
+}
+
+export type WorkflowNodeStatus = "idle" | "running" | "done" | "error";
+
+export interface WorkflowTraceItem {
+  nodeId: string;
+  label: string;
+  nodeType: string;
+  status: WorkflowNodeStatus;
+  durationMs?: number;
+  tokenEstimate?: number;
+  input?: unknown;
+  output?: unknown;
 }

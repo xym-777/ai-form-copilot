@@ -1,3 +1,5 @@
+import { searchKnowledge } from "./rag.js";
+
 const MOCK_MATERIALS = [
   { code: "MAT-001", name: "A4 打印纸 (70g/500张)", category: "办公用品", spec: "5包/箱", unit: "箱", unitPrice: 118.5 },
   { code: "MAT-002", name: "人体工学办公椅", category: "办公家具", spec: "网布黑框", unit: "把", unitPrice: 860.0 },
@@ -43,6 +45,20 @@ const APPROVAL_TEMPLATES = {
 };
 
 export const AGENT_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "search_knowledge_base",
+      description: "检索企业内部制度与审批规范知识库（RAG），返回带引用编号 [1][2] 的制度原文切片。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "检索问题或关键词，如 采购 5000 财务复核、用车、OMS 报价" },
+        },
+        required: ["query"],
+      },
+    },
+  },
   {
     type: "function",
     function: {
@@ -160,6 +176,11 @@ export const AGENT_TOOLS = [
 ];
 
 export function executeTool(name, args = {}) {
+  if (name === "search_knowledge_base") {
+    const hits = searchKnowledge(args.query || "", 3);
+    return { total: hits.length, citations: hits };
+  }
+
   if (name === "search_materials") {
     const kw = String(args.keyword || "").trim().toLowerCase();
     const matched = kw

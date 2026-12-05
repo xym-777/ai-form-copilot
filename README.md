@@ -1,13 +1,13 @@
-# AI 智能表单与 Agent 业务工作台（AI Form Copilot）
+# AgentFlow Studio — AI 智能表单与 Agent 工作流编排工作台
 
-面向 B 端 OA 审批、ERP 采购与询报价场景的智能表单 Copilot，支持通过自然语言对话流式生成、增量修改复杂业务表单与审批流。
+对标 Dify / CopilotKit / LobeChat 核心前端架构，面向 B 端 OA 审批、ERP 采购与旅游 OMS 询报价场景的 AI Agent 工作流编排与协同工作台。
 
 ## 核心架构与技术亮点
 
-- **SSE 流式传输与渲染优化**：基于 `fetch` + `ReadableStream` 实现 POST 流式响应，结合 `requestAnimationFrame` 批量合并 Token 更新，避免高频到达时 Markdown 与代码块高亮闪烁；支持 `AbortController` 随时中断生成。
-- **Agent 多轮 Tool Calling 状态可视化**：BFF 层实现多轮工具调用循环（`search_materials` 查询物料主数据、`get_approval_template` 匹配审批流节点、`render_business_form` 输出结构化表单），前端以 `Thinking -> Tool Calling -> Result` 三态卡片实时呈现。
-- **Generative UI（对话式动态表单引擎）**：基于 JSON Schema 运行时渲染 Element Plus 表单与多行明细表，集成 `Decimal.js` 实时计算单价/数量小计与合计金额，并针对流式 JSON 异常做 Schema 校验兜底。
-- **双模式运行**：支持接入 **阿里云百炼（DashScope OpenAI 兼容接口）** 实时推理，同时内置**演示剧本模式**确保无网络/无额度时仍可完整演示。
+- **可视化 Agent DAG 工作流编排画布（`@vue-flow/core`）**：支持自定义 Agent 节点、拖拽连线、Minimap 微缩图；后端基于拓扑排序（带循环检测）按节点调度执行，前端随 SSE 事件实时高亮节点状态并记录耗时与 Token 估算（Execution Trace）。
+- **Human-in-the-Loop（人机协同中断确认）**：当检测到高额采购或财务复核节点时，挂起执行并在对话流中渲染内联审批卡片，用户确认后恢复执行并挂载对应审批节点。
+- **轻量 RAG 知识库与引用溯源高亮**：支持企业规范文档段落切片、重叠窗口索引与召回测试，Agent 回复自动附带 `[1]` `[2]` 引用角标，点击可定位高亮原文切片。
+- **SSE 流式优化与 Generative UI**：基于 `fetch` + `ReadableStream` 解析分包，结合 `requestAnimationFrame` 批量合并 Token 更新防闪烁，支持 `AbortController` 随时中断；基于 JSON Schema 运行时渲染 Element Plus 动态表单与 `Decimal.js` 明细表汇总。
 
 ## 本地启动
 
