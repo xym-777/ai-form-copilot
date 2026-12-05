@@ -1,7 +1,11 @@
 <template>
   <div class="form-panel">
     <div v-if="!schema" class="empty-state">
-      <el-empty description="在左侧输入业务需求，Agent 将实时为你生成可交互 B 端表单" />
+      <div class="empty-hero">
+        <div class="empty-icon">⚡</div>
+        <h3>Generative UI 动态表单画布</h3>
+        <p>在左侧输入自然语言需求或运行工作流，Agent 将自动匹配企业制度与物料数据，在此实时渲染可交互的 B 端业务表单与审批流。</p>
+      </div>
     </div>
 
     <template v-else>
@@ -270,8 +274,9 @@ async function handleSubmit() {
   display: flex;
   flex-direction: column;
   background: #ffffff;
-  border-radius: 12px;
+  border-radius: 16px;
   border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }
 .empty-state {
@@ -279,16 +284,44 @@ async function handleSubmit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 32px;
+  background: radial-gradient(circle at center, #f8fafc 0%, #ffffff 70%);
+}
+.empty-hero {
+  max-width: 380px;
+  text-align: center;
+}
+.empty-icon {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #eef2ff, #e0e7ff);
+  color: #4f46e5;
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.empty-hero h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: #0f172a;
+}
+.empty-hero p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #64748b;
 }
 .panel-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 20px;
+  padding: 16px 22px;
   border-bottom: 1px solid #f1f5f9;
-  background: #f8fafc;
+  background: #fafbff;
 }
 .form-title {
   margin: 0;

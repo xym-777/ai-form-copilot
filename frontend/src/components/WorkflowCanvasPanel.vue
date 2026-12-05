@@ -34,15 +34,18 @@
           <MiniMap />
 
           <template #node-agentNode="{ data }">
-            <div class="custom-node" :class="data.status || 'idle'">
-              <div class="node-top">
-                <span class="node-type-badge">{{ data.nodeType.toUpperCase() }}</span>
-                <span v-if="data.durationMs !== undefined" class="node-ms">{{ data.durationMs }}ms</span>
-              </div>
-              <div class="node-label">{{ data.label }}</div>
-              <div class="node-status-line">
-                <span class="status-dot" :class="data.status || 'idle'" />
-                <span>{{ statusText(data.status) }}</span>
+            <div class="custom-node" :class="[data.status || 'idle', `type-${data.nodeType}`]">
+              <div class="node-accent" />
+              <div class="node-body">
+                <div class="node-top">
+                  <span class="node-type-badge">{{ data.nodeType.toUpperCase() }}</span>
+                  <span v-if="data.durationMs !== undefined" class="node-ms">{{ data.durationMs }}ms</span>
+                </div>
+                <div class="node-label">{{ data.label }}</div>
+                <div class="node-status-line">
+                  <span class="status-dot" :class="data.status || 'idle'" />
+                  <span>{{ statusText(data.status) }}</span>
+                </div>
               </div>
             </div>
           </template>
@@ -283,14 +286,15 @@ async function runWorkflow() {
   display: flex;
   flex-direction: column;
   background: #ffffff;
-  border-radius: 12px;
+  border-radius: 16px;
   border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }
 .wf-toolbar {
-  padding: 10px 16px;
+  padding: 12px 18px;
   border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
+  background: #fafbff;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -316,17 +320,30 @@ async function runWorkflow() {
   background: #f8fafc;
 }
 .custom-node {
-  min-width: 170px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  min-width: 185px;
+  border-radius: 12px;
   background: #ffffff;
-  border: 2px solid #cbd5e1;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
   transition: all 0.2s;
 }
+.node-accent {
+  height: 4px;
+  background: #6366f1;
+}
+.type-start .node-accent { background: #10b981; }
+.type-rag .node-accent { background: #f59e0b; }
+.type-tool .node-accent { background: #06b6d4; }
+.type-llm .node-accent { background: #4f46e5; }
+.type-human .node-accent { background: #ec4899; }
+.type-output .node-accent { background: #8b5cf6; }
+.node-body {
+  padding: 10px 12px;
+}
 .custom-node.running {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.15);
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.16);
 }
 .custom-node.done {
   border-color: #16a34a;
