@@ -41,4 +41,3 @@ cd frontend
 npm install
 npm run dev
 ```
-访问 `http://localhost:5173`（支持「实时 Agent」与「演示模式」双模式切换）。
